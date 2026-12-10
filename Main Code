@@ -1,0 +1,593 @@
+from openai import OpenAI
+from dotenv import load_dotenv
+import os
+
+from retriever import load_documents
+from test_embedding import create_embedding
+from similarity import cosine_similarity
+
+
+load_dotenv()
+
+documents = load_documents()
+
+document_embeddings = {}
+
+for filename, content in documents.items():
+
+    document_embeddings[filename] = create_embedding(content)
+
+
+client = OpenAI(
+    base_url=os.getenv("BASE_URL"),
+    api_key=os.getenv("API_KEY")
+)
+
+
+quiz_history = []
+
+
+print("=" * 40)
+print("       AI STUDY ASSISTANT")
+print("=" * 40)
+
+
+while True:
+
+    print("\n1. Ask a Question")
+    print("2. Explain a Topic")
+    print("3. Generate Short Notes")
+    print("4. Generate MCQ Questions")
+    print("5. Summarize Notes")
+    print("6. Interactive Quiz")
+    print("7. Student Performance")
+    print("8. Coding Practice")
+    print("9. Exit")
+    
+    choice = input("\nEnter your choice: ").strip()
+    
+    user_input=" "
+    instruction=" "
+    prompt=" "
+
+    if choice == "1":
+
+        user_input = input("\nYOU: ").strip()
+
+        instruction = """
+        Answer the student's question clearly and accurately.
+        Reply naturally to greetings and general questions.
+        Use study material whenever relevant.
+        Use general knowledge when necessary.
+        """
+
+    elif choice == "2":
+
+        user_input = input("\nEnter topic: ").strip()
+
+        instruction = """
+        Explain the given topic in simple language.
+
+        Include:
+        1. Definition
+        2. Detailed explanation
+        3. Important concepts
+        4. Examples
+        5. Practical applications
+
+        Use examples from different programming languages
+        whenever relevant.
+        """
+
+    elif choice == "3":
+
+        user_input = input("\nEnter topic: ").strip()
+
+        instruction = """
+        Generate short and easy-to-understand notes.
+
+        Include:
+        1. Clear headings
+        2. Bullet points
+        3. Important definitions
+        4. Key concepts
+        5. Examples
+
+        Keep the notes concise and useful for revision.
+        """
+
+    elif choice == "4":
+
+        user_input = input("\nEnter MCQ topic: ").strip()
+
+        instruction = """
+        Generate exactly 5 multiple choice questions.
+
+        Follow the complete scope of the student's request.
+
+        If multiple programming languages are requested,
+        include Python, Java, C, C++ and JavaScript
+        wherever relevant.
+
+        Do not focus on one language alone unless requested.
+
+        Give four options A, B, C and D.
+
+        Clearly mention the correct answer and explanation
+        after each question.
+        """
+
+    elif choice == "5":
+
+        user_input = input("\nEnter topic: ").strip()
+
+        instruction = """
+        Summarize the study material in simple language.
+
+        Include:
+        1. Main concepts
+        2. Important definitions
+        3. Key points
+        4. Important examples
+
+        Make the summary useful for quick revision.
+        """
+
+    elif choice == "6":
+
+        user_input = input("\nEnter quiz topic: ").strip()
+
+        if not user_input:
+            print("\nAI: Please enter a topic.")
+            continue
+
+        question_embedding = create_embedding(user_input)
+
+        scored_docs = []
+
+        for filename, embedding in document_embeddings.items():
+
+            score = cosine_similarity(
+                question_embedding,
+                embedding
+            )
+
+            scored_docs.append((score, filename))
+
+        scored_docs.sort(reverse=True)
+
+        context = ""
+
+        for score, filename in scored_docs[:3]:
+
+            if score >= 0.30:
+
+                context += f"\nDocument: {filename}\n"
+                context += documents[filename]
+                context += "\n\n"
+
+        if not context:
+            context = "No relevant study material found."
+
+        prompt = f"""
+        Generate exactly 5 MCQ questions about: {user_input}
+
+        Study Material:
+        {context}
+
+        Give four options A, B, C and D.
+
+        Use this exact format:
+
+        QUESTION: Question text
+        A. Option A
+        B. Option B
+        C. Option C
+        D. Option D
+        ANSWER: A
+        EXPLANATION: Explanation
+
+        Separate questions using:
+        ---
+
+        """
+
+        response = client.chat.completions.create(
+            model=os.getenv("MODEL"),
+            messages=[
+                {
+                        "role": "user",
+                        "content": prompt
+                }
+            ]
+        )
+
+        questions_text = response.choices[0].message.content
+
+        questions = questions_text.split("---")
+
+        score = 0
+        total = 0
+
+        for question in questions:
+
+            lines = question.strip().split("\n")
+            question_text = ""
+            options = {}
+            correct_answer = ""
+            explanation = ""
+
+            for line in lines:
+                line = line.strip()
+
+                if line.startswith("QUESTION:"):
+                    question_text = line.replace(
+                        "QUESTION:", ""
+                    ).strip()
+                elif line.startswith("A."):
+                    options["A"] = line[2:].strip()
+                elif line.startswith("B."):
+                    options["B"] = line[2:].strip()
+                elif line.startswith("C."):
+                    options["C"] = line[2:].strip()
+                elif line.startswith("D."):
+                    options["D"] = line[2:].strip()
+                elif line.startswith("ANSWER:"):
+                    correct_answer = line.replace(
+                        "ANSWER:", ""
+                    ).strip().upper()
+                elif line.startswith("EXPLANATION:"):
+                    explanation = line.replace(
+                        "EXPLANATION:", ""
+                    ).strip()
+
+            if (
+                 not question_text
+                 or len(options) != 4
+                 or correct_answer not in ["A", "B", "C", "D"]
+                ):
+                continue
+
+            total += 1
+
+            print(f"\nQuestion {total}:")
+            print(question_text)
+
+            for key, value in options.items():
+                print(f"{key}. {value}")
+
+            while True:
+
+                answer = input(
+                    "\nYour answer (A/B/C/D): "
+                ).strip().upper()
+
+                if answer in ["A", "B", "C", "D"]:
+                    break
+
+                print("Enter A, B, C or D.")
+
+            if answer == correct_answer:
+
+                print("\nCorrect Answer!")
+                score += 1
+
+            else:
+
+                print("\nWrong Answer!")
+
+            print("Correct Answer:", correct_answer)
+            print("Explanation:", explanation)
+
+        if total == 0:
+
+            print("\nAI: Could not read the generated questions.")
+            continue
+
+        percentage = (score / total) * 100
+
+        print("\n========== QUIZ RESULT ==========")
+        print("Score:", score, "/", total)
+        print(f"Percentage: {percentage:.2f}%")
+
+        if percentage >= 80:
+            print("Excellent Performance!")
+
+        elif percentage >= 50:
+            print("Good Performance!")
+
+        else:
+            print("Keep Practicing!")
+
+        quiz_history.append({
+            "topic": user_input,
+            "score": score,
+            "total": total,
+            "percentage": percentage
+        })
+
+    elif choice == "7":
+
+        print("\n========== STUDENT PERFORMANCE ==========")
+
+        if not quiz_history:
+
+            print("\nAI: No quiz attempts found.")
+            continue
+
+        total_score = 0
+        total_questions = 0
+
+        for result in quiz_history:
+
+            print("\nTopic:", result["topic"])
+            print("Score:", result["score"], "/", result["total"])
+            print("Percentage:", f"{result['percentage']:.2f}%")
+
+            total_score += result["score"]
+            total_questions += result["total"]
+
+        percentage = (total_score / total_questions) * 100
+
+        print("\nTotal Score:", total_score)
+        print("Total Questions:", total_questions)
+        print(f"Overall Percentage: {percentage:.2f}%")
+
+        continue
+
+
+    elif choice == "8":
+
+        print("\n========== CODING PRACTICE ==========")
+
+        print("\n1. Generate Coding Question")
+        print("2. Submit Your Code")
+        print("3. Get Coding Hints")
+        print("4. Explain Coding Solution")
+
+        coding_choice = input("\nEnter your choice: ").strip()
+
+        if coding_choice not in ["1", "2", "3", "4"]:
+
+            print("\nAI: Invalid coding choice.")
+            continue
+
+        language = input(
+            "\nEnter programming language: "
+        ).strip()
+
+        if not language:
+            print("\nAI: Please enter a language.")
+            continue
+
+        if coding_choice == "1":
+
+            topic = input(
+                "\nEnter topic or difficulty: "
+            ).strip()
+
+            prompt = f"""
+            Generate one coding practice problem.
+
+            Programming Language: {language}
+            Topic or Difficulty: {topic}
+
+            Include:
+            1. Problem title
+            2. Problem description
+            3. Input format
+            4. Output format
+            5. Constraints
+            6. Sample input and output
+
+            Do not provide the solution immediately.
+            """
+
+        elif coding_choice == "2":
+
+            print("\nEnter your code.")
+            print("Type END on a separate line when finished.\n")
+
+            code_lines = []
+
+            while True:
+
+                line = input()
+
+                if line.strip() == "END":
+                    break
+
+                code_lines.append(line)
+
+            code = "\n".join(code_lines)
+
+            if not code.strip():
+                print("\nAI: No code submitted.")
+                continue
+
+            prompt = f"""
+            You are an AI Code Reviewer.
+
+            Programming Language: {language}
+
+            Student Code:
+            {code}
+
+            Review the code.
+
+            Include:
+            1. Code correctness
+            2. Syntax errors
+            3. Logical errors
+            4. Improvements
+            5. Time complexity if determinable
+            6. Space complexity if determinable
+            7. Corrected code if necessary
+
+            Do not claim that the code was executed.
+            """
+
+        elif coding_choice == "3":
+
+            topic = input(
+                "\nEnter coding problem or topic: "
+            ).strip()
+
+            prompt = f"""
+            You are an AI Coding Tutor.
+
+            Programming Language: {language}
+            Topic: {topic}
+
+            Give:
+            1. Basic hint
+            2. Approach
+            3. Important concepts
+
+            Do not reveal the complete solution immediately.
+            """
+
+        else:
+
+            print("\nEnter your code.")
+            print("Type END on a separate line when finished.\n")
+
+            code_lines = []
+
+            while True:
+
+                line = input()
+
+                if line.strip() == "END":
+                    break
+
+                code_lines.append(line)
+
+            code = "\n".join(code_lines)
+
+            if not code.strip():
+                print("\nAI: No code submitted.")
+                continue
+
+            prompt = f"""
+            You are an AI Programming Teacher.
+
+            Programming Language: {language}
+
+            Student Code:
+            {code}
+
+            Explain:
+            1. What the code does
+            2. Step-by-step working
+            3. Important variables and functions
+            4. Programming concepts
+            5. Simple example
+
+            Explain in easy language.
+            """
+
+        response = client.chat.completions.create(
+            model=os.getenv("MODEL"),
+            messages=[
+                {
+                        "role": "user",
+                        "content": prompt
+                }
+            ]
+        )
+
+        print("\n========== AI CODING ASSISTANT ==========")
+        print(response.choices[0].message.content)
+
+    elif choice == "9":
+        print("\nAI: Goodbye! Happy Learning")
+        break
+
+    else:
+
+        print("\nAI: Invalid choice. Try again.")
+        continue
+
+    if choice not in ["1", "2", "3", "4", "5"]:
+    continue
+
+    if not user_input:
+
+        print("\nAI: Please enter a question or topic.")
+        continue
+
+    question_embedding = create_embedding(user_input)
+
+    scored_docs = []
+
+    for filename, embedding in document_embeddings.items():
+
+        score = cosine_similarity(
+            question_embedding,
+            embedding
+        )
+
+        scored_docs.append((score, filename))
+
+    scored_docs.sort(reverse=True)
+
+    top_documents = scored_docs[:3]
+
+    context = ""
+
+    for score, filename in top_documents:
+
+        if score >= 0.30:
+
+            context += f"\nDocument: {filename}\n"
+            context += documents[filename]
+            context += "\n\n"
+
+    if not context:
+
+        context = "No relevant study material found."
+
+
+    prompt = f"""
+    You are an intelligent AI Study Assistant.
+
+    TASK INSTRUCTIONS:
+
+    {instruction}
+
+    STUDY MATERIAL:
+
+    {context}
+
+    STUDENT MESSAGE:
+
+    {user_input}
+
+    GENERAL RULES:
+
+    1. Understand the complete meaning of the question.
+    2. Respect the scope of the student's request.
+    3. Do not restrict multiple-language questions to Java.
+    4. Use Python, Java, C, C++ and JavaScript where relevant.
+    5. Use study material whenever relevant.
+    6. Use general knowledge if study material is insufficient.
+    7. Do not invent information.
+    8. Keep answers simple and student-friendly.
+
+    Answer according to the selected task.
+    """
+
+    response = client.chat.completions.create(
+        model=os.getenv("MODEL"),
+        messages=[
+            {
+                    "role": "user",
+                    "content": prompt
+            }
+        ]
+    )
+
+    print("\nAI:", response.choices[0].message.content)
+
+    
